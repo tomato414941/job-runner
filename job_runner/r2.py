@@ -131,6 +131,20 @@ class R2Store:
     def write(self, key, data):
         self.request("PUT", key, body=data, headers={"content-length": str(len(data))})
 
+    def keys(self, prefix):
+        """The keys of the objects whose keys start with prefix, over every page of the listing."""
+        found, token = [], None
+        while True:
+            query = {"list-type": "2", "prefix": prefix, **({"continuation-token": token} if token else {})}
+            listing = ElementTree.fromstring(self.request("GET", "", query)[2])
+            found += [key.text for key in listing.findall("{*}Contents/{*}Key")]
+            token = listing.findtext("{*}NextContinuationToken")
+            if listing.findtext("{*}IsTruncated") != "true" or not token:
+                return found
+
+    def delete(self, key):
+        self.request("DELETE", key)
+
     def start_upload(self, key):
         _, _, body = self.request("POST", key, {"uploads": ""})
         return ElementTree.fromstring(body).find("{*}UploadId").text

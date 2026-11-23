@@ -10,7 +10,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from job_runner.provider import RentError, Unreachable
 from job_runner.r2 import EMPTY, R2Store, authorization, presign
@@ -88,6 +88,26 @@ class R2StoreTests(unittest.TestCase):
                 self.send_header("ETag", '"e1"')
                 self.end_headers()
 
+            def do_GET(self):
+                url = urlsplit(self.path)
+                query = {name: values[0] for name, values in parse_qs(url.query).items()}
+                if query.get("list-type") != "2":
+                    body = objects.get(url.path)
+                    return self.respond(404) if body is None else self.respond(200, body)
+                # Two keys a page, after the continuation token, which is the last key of the page before.
+                keys = sorted(key for key in (unquote(path).removeprefix("/bucket/") for path in objects)
+                              if key.startswith(query["prefix"]) and key > query.get("continuation-token", ""))
+                page, more = keys[:2], len(keys) > 2
+                self.respond(200, ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                                   + "".join(f"<Contents><Key>{key}</Key></Contents>" for key in page)
+                                   + f"<IsTruncated>{str(more).lower()}</IsTruncated>"
+                                   + (f"<NextContinuationToken>{page[-1]}</NextContinuationToken>" if more else "")
+                                   + "</ListBucketResult>").encode())
+
+            def do_DELETE(self):
+                objects.pop(urlsplit(self.path).path, None)
+                self.respond(204)
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.store = R2Store("bucket", {"AWS_ENDPOINT_URL": f"http://127.0.0.1:{self.server.server_port}",
@@ -111,6 +131,13 @@ class R2StoreTests(unittest.TestCase):
         self.assertIsNone(self.store.size("runs/record.json"))
         self.store.write("runs/record.json", b"{}")
         self.assertEqual((self.store.size("runs/record.json"), self.store.etag("runs/record.json")), (2, "e1"))
+
+    def test_lists_the_keys_under_a_prefix_over_every_page_and_deletes_one(self):
+        for key in ("runs/a/x", "runs/a/y z", "runs/a/w", "runs/ab/x"):
+            self.store.write(key, b"1")
+        self.assertEqual(self.store.keys("runs/a/"), ["runs/a/w", "runs/a/x", "runs/a/y z"])
+        self.store.delete("runs/a/y z")
+        self.assertEqual(self.store.keys("runs/"), ["runs/a/w", "runs/a/x", "runs/ab/x"])
 
     def test_knows_when_a_temporary_key_expires_and_that_another_does_not(self):
         self.assertIsNone(self.store.expires)
