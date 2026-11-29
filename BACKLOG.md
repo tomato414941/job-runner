@@ -3,4 +3,4 @@
 - [todo] Hetzner の機種を、vCPU とメモリと値段の上限から選べるようにする
 - [todo] RunPod でも job-runner offers で借りられる機械の一覧を出せるようにする
 - [todo] 台帳で「setup failed」として避けている 2 台が、仕事の側の不具合で拒否されたものかを調べ、そうなら取り下げる
-- [todo] skills/job-runner/SKILL.md の description を、この機械に入っている版（dotfiles 側）と同じにする
+- [todo] skills/job-runner/SKILL.md の description を、借り先（Vast.ai / RunPod / Hetzner Cloud）と用途がすぐ分かる短い表現に整える
