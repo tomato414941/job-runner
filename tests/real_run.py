@@ -2,9 +2,11 @@
 
   python3 -m tests.real_run DIRECTORY
 
-runs `job-runner run DIRECTORY` from this checkout. Once the controller is done, whatever the run
-keeps in the store, everything under its prefix, is copied into DIRECTORY/store, where the check
-reads it, and removed from the store. Ctrl-C or SIGTERM asks the run to stop, as `job-runner stop`
+runs `job-runner run DIRECTORY` from this checkout. Once the run is over, whatever it keeps in the
+store, everything under its prefix, is copied into DIRECTORY/store, to be read there, and removed
+from the store. It exits 0 only when the run is over and complete. A controller that stops before
+the run is over, as when the store's key runs out, leaves the store as it is, for the run to go on
+from when the check is started again. Ctrl-C or SIGTERM asks the run to stop, as `job-runner stop`
 does, so that the controller hands the machines back before the store is emptied. The store's key
 comes from the environment, as run takes it: give it a key that reaches only a bucket for checks,
 whose objects nothing else needs.
@@ -48,9 +50,14 @@ def main(argv):
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: stop(argparse.Namespace(directory=directory, reason="the check was ended")))
     code = controller.wait()
+    memory = json.loads((directory / "memory.json").read_text()) if (directory / "memory.json").exists() else {}
+    if not memory.get("ended"):
+        print(json.dumps({"controller": code, "over": False}))
+        return code or 1
     removed = empty(store, spec.prefix, directory / "store")
-    print(json.dumps({"controller": code, "removed": removed, "kept_in": str(directory / "store")}))
-    return code
+    print(json.dumps({"controller": code, "outcome": memory["outcome"], "removed": removed,
+                      "kept_in": str(directory / "store")}))
+    return 0 if code == 0 and memory["outcome"] == "complete" else 1
 
 
 if __name__ == "__main__":

@@ -52,8 +52,10 @@ class RealRunTests(unittest.TestCase):
                     (directory / "memory.json").write_text(json.dumps(memory))
                 return code
 
+        # The script's own handling of Ctrl-C stays out of the process that runs the tests.
         with mock.patch.object(real_run.subprocess, "Popen", Process), mock.patch.object(real_run, "R2Store", Store), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                mock.patch.object(real_run.signal, "signal"), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             return real_run.main([str(self.root)])
 
     def test_ends_well_and_empties_the_store_into_the_directory_once_the_run_is_complete(self):
