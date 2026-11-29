@@ -561,6 +561,15 @@ class RentTest(LedgerTestCase):
         self.assertEqual(self.events(), [("rented", 1001), ("released", 1001), ("returned", 1001), ("rented", 1002),
                                          ("checked", 1002)])
 
+    def test_keeps_the_machines_that_the_ledger_holds_and_those_of_other_labels_when_a_creation_goes_unanswered(self):
+        self.rented(1005, machines.now() + timedelta(hours=1))
+        with self.renting([offer(1, 10, 0.5), offer(2, 20, 0.6)], {2: results()}, unanswered=504):
+            self.instances.update({1005: {"id": 1005, "label": "test"}, 1006: {"id": 1006, "label": "other"}})
+            self.assertEqual(machines.rent(renting_arguments()), 0)
+        self.assertEqual(sorted(self.instances), [1002, 1005, 1006])
+        held = machines.rental(machines.entries(), 1005)
+        self.assertEqual((held["released"], held["returned"]), (False, False))
+
     def test_sends_back_the_machine_without_blaming_it_when_the_agent_has_dropped_its_key(self):
         answers = iter(["ssh-ed25519 AAAA test"])
 

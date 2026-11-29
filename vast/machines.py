@@ -22,8 +22,9 @@ A rented machine goes back when the work returns it, or else at its deadline. Ea
 workstation and comes back if it stops. Round after round the watcher sends back each machine rented on its
 workstation whose deadline has passed, or whose return the work asked for but Vast.ai did not complete, whatever has
 become of the work. rent rents nothing while the watcher does not run with the key that rents, since a watcher sees
-the machines of its own key's account alone. return records that the machine is to go back before it destroys it, so
-that a return that fails is the watcher's to finish.
+the machines of its own key's account alone. When Vast.ai does not say whether it rented an offer, rent records as
+rented and sends back at once each machine with the --label that the ledger does not hold. return records that the
+machine is to go back before it destroys it, so that a return that fails is the watcher's to finish.
 
 rent, list, ssh-config, return and watch need the Vast.ai API key in VAST_API_KEY, which job-runner takes from its
 .env, one NAME=VALUE a line, unless the environment already gives it. rent and ssh-config need the caller's SSH key as
@@ -317,7 +318,9 @@ def rental(ledger, instance):
 # Vast.ai
 
 
-def call(method, path, body=None, query=None, version="v0"):
+def call(method, path, body=None, query=None, version="v0", retried=RETRYABLE, retry_errors=True):
+    """Vast.ai's answer to the request, which is sent again on each status in `retried` and, with `retry_errors`, when
+    it could not be sent."""
     url = f"{API}/{version}{path}"
     if query:
         url += "?" + urllib.parse.urlencode({key: value if isinstance(value, str) else json.dumps(value)
@@ -332,10 +335,10 @@ def call(method, path, body=None, query=None, version="v0"):
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.loads(response.read() or b"null")
         except urllib.error.HTTPError as error:
-            if error.code not in RETRYABLE or attempt == 3:
+            if error.code not in retried or attempt == 3:
                 raise VastError(error.code, hide_addresses(error.read().decode(errors="replace"))[:300]) from None
         except urllib.error.URLError:
-            if attempt == 3:
+            if not retry_errors or attempt == 3:
                 raise
         time.sleep(5 * 2**attempt)
 
@@ -361,7 +364,9 @@ def create(offer, image, disk, label, env=None, onstart=None):
             "extra": None, "onstart": onstart, "image_login": None, "python_utf8": False, "lang_utf8": False,
             "use_jupyter_lab": False, "jupyter_dir": None, "force": False, "cancel_unavail": True,
             "template_hash_id": None, "user": None, "runtype": "ssh_direc ssh_proxy"}
-    return call("PUT", f"/asks/{offer['id']}/", body)["new_contract"]
+    # A request whose answer was lost may have made an instance all the same, so the request is sent again only when
+    # Vast.ai refused it unprocessed, with 429.
+    return call("PUT", f"/asks/{offer['id']}/", body, retried={429}, retry_errors=False)["new_contract"]
 
 
 def show(instance):
@@ -376,6 +381,14 @@ def show(instance):
 
 def destroy(instance):
     return call("DELETE", f"/instances/{instance}/", {})
+
+
+def instances():
+    """The instances that Vast.ai holds for this account."""
+    listed = call("GET", "/instances/", query={"owner": "me"}, version="v1")
+    if listed.get("next_token"):
+        raise VastError(None, "the instances fill more than one page of the list, which job-runner does not follow")
+    return listed["instances"]
 
 
 def attach(instance, public_key):
@@ -637,21 +650,38 @@ def summary(results):
     return found
 
 
-def rent_one(offer, args, key):
-    """Rent the offer and check its machine, giving it `key`: "kept" with the instance, the check's results, the file
-    that says how to reach it and its deadline if it passed, "failed" with what it cost if it went back, or "taken" if
-    someone rented the offer first."""
-    try:
-        instance = create(offer, args.image, args.disk, args.label, args.env, args.onstart)
-    except VastError as error:
-        if error.code in (401, 403):
-            raise
-        return "taken", None
+def record_rental(offer, args, instance):
+    """Record that the instance was rented from the offer, with its deadline, which this returns."""
     deadline = stamp(now() + timedelta(hours=args.hours))
     record("rented", **identity(offer), instance=instance, offer=offer["id"], price=offer["dph_total"],
            power_limit_w=offer.get("gpu_max_power"), reliability=offer.get("reliability2"),
            verification=offer.get("verification"), image=args.image, label=args.label, deadline=deadline,
            workstation=workstation())
+    return deadline
+
+
+def rent_one(offer, args, key):
+    """Rent the offer and check its machine, giving it `key`: "kept" with the instance, the check's results, the file
+    that says how to reach it and its deadline if it passed, "failed" with what it cost if it went back, or "taken" if
+    someone rented the offer first or Vast.ai did not say whether it rented it."""
+    try:
+        instance = create(offer, args.image, args.disk, args.label, args.env, args.onstart)
+    except (VastError, OSError) as error:
+        code = error.code if isinstance(error, VastError) else None
+        if code in (401, 403):
+            raise
+        # Vast.ai refused the offer, most often because someone rented it first.
+        if code is not None and 400 <= code < 500 and code != 429:
+            return "taken", None
+        # Vast.ai may have made the instance all the same. Each instance with the label that the ledger does not hold
+        # is recorded as rented and sent back at once, so that none is left running with nothing to send it back.
+        held = rentals(entries())
+        for row in instances():
+            if row.get("label") == args.label and row["id"] not in held:
+                record_rental(offer, args, row["id"])
+                send_back(row["id"], by="create")
+        return "taken", None
+    deadline = record_rental(offer, args, instance)
     try:
         stage, problem = "start", wait_until_running(instance)
         if problem is None:
@@ -815,10 +845,7 @@ def list_machines(args):
     dollars it has run up at its price since it was rented, as the ledger knows them, or as Vast.ai does when the ledger
     has no rental of it."""
     held = rentals(entries())
-    listed = call("GET", "/instances/", query={"owner": "me"}, version="v1")
-    if listed.get("next_token"):
-        raise VastError(None, "the instances fill more than one page of the list, which list does not follow")
-    for row in listed["instances"]:
+    for row in instances():
         if args.label is not None and row.get("label") != args.label:
             continue
         rented = held.get(row["id"])
