@@ -51,6 +51,9 @@ def handler(cloud):
                        "costPerHr": 0.6, "lastStartedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                        "publicIp": "127.0.0.1", "portMappings": {"22": 10341}}
                 cloud["pods"][pod["id"]] = pod
+                if cloud.get("unanswered"):
+                    # RunPod made the pod, but its answer was lost on the way.
+                    return self.answer(504, b"gateway timeout")
                 return self.answer(201, pod)
             if self.command == "GET" and ident is None:
                 name = parse_qs(parts.query)["name"][0]
@@ -179,6 +182,14 @@ class RunPodProviderTests(unittest.TestCase):
         self.assertEqual(list(self.cloud["pods"]), ["pod2"])
         self.assertEqual(json.loads(printed.getvalue())["deleted"], "pod1")
         self.assertEqual(list(self.provider.kept()), ["pod2"])
+
+    def test_gives_a_pod_whose_creation_went_unanswered_a_deadline_once_it_lists_it(self):
+        self.cloud["unanswered"] = True
+        with self.assertRaises(RentError):
+            self.rent()
+        [listed] = self.provider.machines("run")
+        self.assertGreater(listed["deadline"], time.time())
+        self.assertIsNotNone(self.provider.extend(listed["id"], 2.0))
 
     def test_sweep_goes_on_past_a_pod_it_cannot_delete(self):
         self.rent()
