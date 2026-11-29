@@ -7,10 +7,13 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import sys
 import unittest
+import urllib.error
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -437,9 +440,10 @@ class ListTest(LedgerTestCase):
 
 
 class RentTest(LedgerTestCase):
-    def renting(self, offers, measured, taken=()):
+    def renting(self, offers, measured, taken=(), unanswered=None):
         """Fakes Vast.ai, a running watcher and SSH: someone else rents the offers of the machines in `taken` first, and the
-        machine of any other offer reports measured[machine], or does not run the check if that is None."""
+        machine of any other offer reports measured[machine], or does not run the check if that is None. With
+        `unanswered`, an HTTP status or an exception, Vast.ai's API stands in where urlopen reaches it, as api says."""
         self.destroyed = []
 
         def create(chosen, *rest):
@@ -459,9 +463,49 @@ class RentTest(LedgerTestCase):
                            "ssh_base": lambda instance, host, port: instance, "check": check,
                            "destroy": self.destroyed.append, "show": lambda instance: None,
                            "public_key": lambda: "ssh-ed25519 AAAA test"}.items():
-            stack.enter_context(patch.object(machines, name, fake))
+            if unanswered is None or name not in ("create", "destroy", "show"):
+                stack.enter_context(patch.object(machines, name, fake))
+        if unanswered is not None:
+            stack.enter_context(patch.object(machines.urllib.request, "urlopen", self.api(offers, taken, unanswered)))
+            stack.enter_context(patch.object(machines.time, "sleep", lambda seconds: None))
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
         return stack
+
+    def api(self, offers, taken, unanswered):
+        """Vast.ai's API as urlopen reaches it, for what renting asks of it. A request to rent an offer makes an instance
+        numbered 1000 + the offer's machine, with the request's label, unless the offer was rented already; the first
+        instance it makes is answered with `unanswered`, a status or an exception. self.creations lists the offer that
+        each request asked for, and self.instances the instances that Vast.ai holds."""
+        listed = {each["id"]: each for each in offers}
+        self.creations, self.instances, rented = [], {}, set()
+
+        def refusal(request, code, text):
+            return urllib.error.HTTPError(request.full_url, code, text, None, io.BytesIO(text.encode()))
+
+        def urlopen(request, timeout):
+            method, path = request.get_method(), urllib.parse.urlsplit(request.full_url).path
+            if method == "PUT" and (asked := re.fullmatch(r"/api/v0/asks/(\d+)/", path)):
+                chosen = listed[int(asked[1])]
+                self.creations.append(chosen["id"])
+                if chosen["machine_id"] in taken or chosen["id"] in rented:
+                    raise refusal(request, 400, "no_such_ask")
+                rented.add(chosen["id"])
+                instance = 1000 + chosen["machine_id"]
+                self.instances[instance] = {"id": instance, "label": json.loads(request.data)["label"]}
+                if len(rented) == 1:
+                    raise refusal(request, unanswered, "gateway timeout") if isinstance(unanswered, int) else unanswered
+                answer = {"success": True, "new_contract": instance}
+            elif method == "GET" and path == "/api/v1/instances/":
+                answer = {"instances": list(self.instances.values()), "next_token": None}
+            elif method == "DELETE" and (gone := re.fullmatch(r"/api/v0/instances/(\d+)/", path)):
+                self.destroyed.append(int(gone[1]))
+                del self.instances[int(gone[1])]
+                answer = {"success": True}
+            else:
+                raise AssertionError(f"renting asked Vast.ai for {method} {path}")
+            return io.BytesIO(json.dumps(answer).encode())
+
+        return urlopen
 
     def test_sends_back_a_machine_that_fails_its_check_and_keeps_the_next_one_that_passes(self):
         with self.renting([offer(1, 10, 0.5), offer(2, 20, 0.6)], {1: results(limit=450.0), 2: results()}):
@@ -499,6 +543,23 @@ class RentTest(LedgerTestCase):
         with self.renting([offer(1, 10, 0.5), offer(2, 20, 0.6)], {2: results()}, taken={1}):
             self.assertEqual(machines.rent(renting_arguments(tries=1)), 0)
         self.assertEqual(self.events(), [("rented", 1002), ("checked", 1002)])
+
+    def test_sends_back_at_once_a_machine_that_vast_made_though_it_answered_its_creation_with_504(self):
+        with self.renting([offer(1, 10, 0.5), offer(2, 20, 0.6)], {2: results()}, unanswered=504):
+            self.assertEqual(machines.rent(renting_arguments()), 0)
+        self.assertEqual(self.creations, [10, 20])
+        self.assertEqual(list(self.instances), [1002])
+        self.assertEqual(self.events(), [("rented", 1001), ("released", 1001), ("returned", 1001), ("rented", 1002),
+                                         ("checked", 1002)])
+
+    def test_sends_back_at_once_a_machine_that_vast_made_though_its_creation_timed_out(self):
+        with self.renting([offer(1, 10, 0.5), offer(2, 20, 0.6)], {2: results()},
+                          unanswered=TimeoutError("The read operation timed out")):
+            self.assertEqual(machines.rent(renting_arguments()), 0)
+        self.assertEqual(self.creations, [10, 20])
+        self.assertEqual(list(self.instances), [1002])
+        self.assertEqual(self.events(), [("rented", 1001), ("released", 1001), ("returned", 1001), ("rented", 1002),
+                                         ("checked", 1002)])
 
     def test_sends_back_the_machine_without_blaming_it_when_the_agent_has_dropped_its_key(self):
         answers = iter(["ssh-ed25519 AAAA test"])
