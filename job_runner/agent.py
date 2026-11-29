@@ -11,7 +11,8 @@ socket and owns the job's processes: the job ends when the daemon does.
   install  {"code": {"url", "sha256", "bytes"}, "setup": [[argument, ...], ...], "check": [[argument, ...], ...]}
            fetch and unpack the job's code, then run its setup commands there, then its check
   start    {"files": [{"path", "url", "sha256", "bytes", "if_missing"}],
-            "steps": [{"name", "command", "environment", "outputs"}], "check": [[argument, ...], ...]}
+            "steps": [{"name", "command", "environment", "outputs"}], "check": [[argument, ...], ...],
+            "rate_seconds"}
            fetch the files into the code, then run the steps in order; when one fails, run the check
   send     {"uploads": [{"id", "url"} | {"id", "upload", "parts": [{"number", "start", "length", "url"}]}]}
            upload outbox files where told

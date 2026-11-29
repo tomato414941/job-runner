@@ -20,7 +20,7 @@ machine's deadline moves on while less than policy.renew of it is left.
 
 A machine is rejected, so that the provider never rents it again, only for what
 sets it apart from the work: it stops answering, runs well below the rate its
-step went at elsewhere, fails the check after it passed it, or fails the install
+step is expected to go at, fails the check after it passed it, or fails the install
 that another machine of the run passed. A machine whose install takes longer
 than policy.install goes back unrejected, since a network that is slow for a
 while is no lasting fault of the machine, and this run rents it no more. When a

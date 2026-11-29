@@ -1,4 +1,5 @@
-"""What the controller asks of a provider and of a store: vast.py and r2.py give it, and local.py stands in for both.
+"""What the controller asks of a provider and of a store: vast.py, runpod.py, hetzner.py and r2.py give it, and
+local.py stands in for both.
 
 A provider:
   rent(label, needs, hours, avoid)  a machine that passed the provider's checks, with the label and its deadline

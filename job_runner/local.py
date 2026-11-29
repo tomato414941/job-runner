@@ -5,8 +5,9 @@ good for one object, one operation and its parts until it expires; one PUT
 takes at most max_put bytes; a range comes back as asked; parts are joined when
 the upload is finished. LocalProvider's machines are directories here, each its
 own HOME, whose processes it can kill and whose speed it sets; it returns a
-machine at its deadline, as a provider's watcher does, and rents each of its
-machines once, so that a machine to avoid never comes back.
+machine past its deadline when it next lists the machines, as a provider's
+watcher does, and rents each of its machines once, so that a machine to avoid
+never comes back.
 """
 
 import hashlib

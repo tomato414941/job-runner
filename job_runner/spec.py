@@ -2,7 +2,7 @@
 
 A run lives in a directory whose spec.json holds:
 
-  name      the machines' label, and the run's name in the store
+  name      the machines' label
   provider  what to rent, as the provider takes it: {"kind": "vast", "gpu": ..., ...}
   store     where the files go: {"kind": "r2", "bucket": ..., "prefix": ...}
   code      the job's code, a tarball in the run's directory: {"path": "code.tar.gz"}
