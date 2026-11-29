@@ -158,6 +158,18 @@ class SendTests(unittest.TestCase):
         self.assertEqual(entry["state"], "sent")
         self.assertEqual(self.looked.count(("127.0.0.1", self.server.server_port)), 1)
 
+    def test_sends_a_file_it_sent_before_again_when_asked_to(self):
+        data, upload = self.held("a.bin", 2)
+        self.send(upload)
+        # The store did not keep what came, and the controller authorizes a new upload of the same file.
+        again = {**upload, "upload": "second upload of a.bin"}
+
+        entry = self.send(again)["a.bin"]
+
+        self.assertEqual((entry["state"], entry["upload"]), ("sent", "second upload of a.bin"))
+        self.assertEqual(entry["etags"], [[number, md5(data[(number - 1) * PART:number * PART])] for number in (1, 2)])
+        self.assertEqual(sorted(number for _, number, _ in self.asked), [1, 1, 2, 2])
+
     def test_tells_how_long_a_file_took_to_send(self):
         _, upload = self.held("a.bin", 2)
 
