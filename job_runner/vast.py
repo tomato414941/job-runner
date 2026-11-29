@@ -67,6 +67,9 @@ class VastProvider:
         if result is None:
             raise RentError(complaint or f"rent ended with {code}")
         if result["rented"] is None:
+            if result.get("failed"):
+                # Offers fit, but their machines failed the check: no wait for an offer mends that.
+                raise RentError(f"{result['failed']} machines failed their check", result.get("failed_dollars", 0.0))
             return None, result.get("failed_dollars", 0.0)
         ident = str(result["rented"])
         self.configs[ident] = result["ssh_config"]

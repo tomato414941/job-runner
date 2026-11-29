@@ -39,4 +39,8 @@ class Unreachable(Exception):
 
 
 class RentError(Exception):
-    """Renting failed otherwise than for want of an offer."""
+    """Renting failed otherwise than for want of an offer, after paying dollars for machines that went back."""
+
+    def __init__(self, detail, dollars=0.0):
+        super().__init__(detail)
+        self.dollars = dollars

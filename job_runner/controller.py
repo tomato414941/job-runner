@@ -196,6 +196,8 @@ class Controller:
         except RentError as error:
             self.event("rent_failed", detail=str(error))
             self.facts.append(RentFailed(str(error)))
+            if error.dollars:
+                self.facts.append(Spent(error.dollars))
             return
         if dollars:
             self.facts.append(Spent(dollars))
