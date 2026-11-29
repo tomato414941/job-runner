@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from job_runner.cli import load_env, main
@@ -100,6 +101,31 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(self.command("offers"), (1, []))
         with patch("job_runner.cli.provider", return_value=object()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.command("offers"), (2, []))
+
+    def carried_meanwhile(self, name):
+        """The exit code of `run` on a run named name, run while a controller carries this test's run."""
+        other = Path(self.directory.name) / "other"
+        other.mkdir()
+        (other / "spec.json").write_text(json.dumps({**json.loads((self.root / "spec.json").read_text()), "name": name}))
+        meanwhile = []
+
+        def carry():
+            if not meanwhile:
+                meanwhile.append(None)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    meanwhile[0] = main(["run", str(other)])
+            return True
+
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"HOME": home}), \
+                patch("job_runner.cli.controller", return_value=SimpleNamespace(run=carry)):
+            self.assertEqual(main(["run", str(self.root)]), 0)
+        return meanwhile[0]
+
+    def test_carries_no_run_while_another_controller_here_carries_one_of_the_same_name(self):
+        self.assertEqual(self.carried_meanwhile("run"), 1)
+
+    def test_carries_runs_of_other_names_side_by_side(self):
+        self.assertEqual(self.carried_meanwhile("another"), 0)
 
     def test_says_by_its_exit_code_whether_the_run_completed(self):
         self.remember(Memory(outcome="failed", detail="first failed on 2 machines", ended=True))
