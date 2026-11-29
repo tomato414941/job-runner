@@ -19,13 +19,14 @@ class StubProvider:
 
     def __init__(self):
         self.ran, self.answers, self.listed, self.rented, self.rejected = [], {}, [], [], []
+        self.refusal = RentError("the image did not start")
 
     def machines(self, label):
         return self.listed
 
     def rent(self, label, needs, hours, avoid=()):
         self.rented.append((label, avoid))
-        raise RentError("the image did not start")
+        raise self.refusal
 
     def reject(self, ident, reason):
         self.rejected.append((ident, reason))
@@ -93,6 +94,12 @@ class ControllerTests(unittest.TestCase):
     def test_tells_decide_when_renting_failed_otherwise_than_for_want_of_an_offer(self):
         self.controller.tick()
         self.assertEqual(self.controller.facts, [RentFailed("the image did not start")])
+
+    def test_counts_what_a_failed_rent_spent_on_machines_that_failed_their_check(self):
+        self.provider.refusal = RentError("6 machines failed their check", dollars=0.42)
+        self.controller.tick()
+        self.controller.tick()
+        self.assertEqual(json.loads((self.root / "memory.json").read_text())["spent"], 0.42)
 
     def test_gives_the_machine_its_check_with_the_install_and_with_each_start(self):
         self.controller.code = {"key": "code", "sha256": "c", "bytes": 4}

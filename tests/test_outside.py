@@ -166,6 +166,8 @@ if command == "rent" and label == "broken":
     sys.exit(print("the image did not start, and the machine went back", file=sys.stderr) or 2)
 if command == "rent" and label == "scarce":
     sys.exit(print(json.dumps({"rented": None, "offers": 0, "failed": 0, "failed_dollars": 0.0})) or 1)
+if command == "rent" and label == "picky":
+    sys.exit(print(json.dumps({"rented": None, "offers": 6, "failed": 6, "failed_dollars": 0.42})) or 1)
 if command == "list" and label == "unlisted":
     sys.exit(1)
 if command == "offers" and sys.argv[2] == "H100":
@@ -228,6 +230,12 @@ sys.exit(3 if command == "fails" else 0)
         needs = {"gpu": "RTX 5090", "image": "image", "disk": 200, "max_price": 0.64}
         with self.assertRaisesRegex(RentError, "the image did not start"):
             self.provider.rent("broken", needs, 6)
+
+    def test_takes_a_rent_whose_every_machine_failed_its_check_for_a_failure_with_the_dollars_they_cost(self):
+        needs = {"gpu": "RTX 5090", "image": "image", "disk": 200, "max_price": 0.64}
+        with self.assertRaisesRegex(RentError, "6 machines failed their check") as raised:
+            self.provider.rent("picky", needs, 6)
+        self.assertEqual(raised.exception.dollars, 0.42)
 
     def test_lists_the_machines_with_their_cost_and_deadline_or_none_when_the_machines_script_cannot(self):
         self.assertEqual(self.provider.machines("run"), [
