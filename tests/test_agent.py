@@ -208,5 +208,27 @@ class LookupsTests(unittest.TestCase):
         self.assertEqual(lookups("store", 443), ["the address"])
 
 
+class PaceTests(unittest.TestCase):
+    def test_reckons_the_rate_from_the_first_move_leaving_out_the_start_before_it(self):
+        pace = agent.Pace(600.0)
+        pace.see(0.0, 1000)
+        pace.see(240.0, 1100)
+        self.assertIsNone(pace.see(300.0, 1160))
+        self.assertEqual(pace.see(540.0, 1400), 1.0)
+
+    def test_reckons_the_rate_over_the_last_window(self):
+        pace = agent.Pace(600.0)
+        for now in range(0, 1201, 60):
+            done = now if now <= 540 else 540 + 3 * (now - 540)
+            rate = pace.see(float(now), done)
+        self.assertEqual(rate, 3.0)
+
+    def test_goes_at_nothing_once_a_window_passed_without_a_move(self):
+        pace = agent.Pace(600.0)
+        pace.see(0.0, 1000)
+        self.assertIsNone(pace.see(599.0, 1000))
+        self.assertEqual(pace.see(601.0, 1000), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

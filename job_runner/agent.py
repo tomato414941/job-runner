@@ -262,6 +262,36 @@ def gpus():
     return [dict(zip(fields, (value.strip() for value in line.split(",")))) for line in listed.stdout.splitlines()]
 
 
+class Pace:
+    """How fast a step's progress goes over the last window, reckoned from its first move.
+
+    Until its progress first moves the job is starting, as loading or compiling, which tells nothing of the
+    machine. A step whose progress has not moved for a whole window goes at 0.
+    """
+
+    def __init__(self, window):
+        self.window, self.start, self.moves = window, None, deque()
+
+    @property
+    def changed_at(self):
+        return (self.moves[-1] if self.moves else self.start)[0]
+
+    def see(self, now, done):
+        """Take done as the progress at now; the rate, or None until the moves span half a window."""
+        if self.start is None:
+            self.start = now, done
+        elif done != (self.moves[-1] if self.moves else self.start)[1]:
+            self.moves.append((now, done))
+        while len(self.moves) > 1 and self.moves[1][0] < now - self.window:
+            self.moves.popleft()
+        if self.changed_at < now - self.window:
+            return 0.0
+        if len(self.moves) > 1 and self.moves[-1][0] - self.moves[0][0] >= self.window / 2:
+            (first, start), (last, end) = self.moves[0], self.moves[-1]
+            return (end - start) / (last - first)
+        return None
+
+
 class Busy(Exception):
     """The agent installs or runs steps, and takes no other install or start meanwhile."""
 
@@ -350,14 +380,14 @@ class Daemon:
                     [sys.executable, "-c", WITH_PARENT, str(os.getpid()), *command], cwd=CODE, stdout=output,
                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=variables, process_group=0,
                 )
-        process, observations = self.process, deque()
+        process, pace = self.process, Pace(self.window)
         while process.poll() is None:
             time.sleep(self.poll)
             if step:
-                self.observe(observations)
+                self.observe(pace)
                 self.keep_scan(step)
         if step:
-            self.observe(observations)
+            self.observe(pace)
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
         return process.returncode
@@ -370,29 +400,19 @@ class Daemon:
                 return False, ended(command, code, LOGS / "check.log")
         return True, None
 
-    def observe(self, observations):
-        """Read the job's progress and work out its rate over the last window."""
+    def observe(self, pace):
+        """Read the job's progress and how fast it goes."""
         try:
             reported = json.loads(PROGRESS.read_text())
         except (FileNotFoundError, ValueError):
             return
-        now, done = time.time(), reported.get("done")
+        done = reported.get("done")
         if done is None:
             return
-        if not observations or done != observations[-1][1]:
-            observations.append((now, done))
-        while len(observations) > 1 and observations[1][0] < now - self.window:
-            observations.popleft()
-        if observations[-1][0] < now - self.window:
-            rate = 0.0
-        elif len(observations) > 1 and observations[-1][0] - observations[0][0] >= self.window / 2:
-            (first, start), (last, end) = observations[0], observations[-1]
-            rate = (end - start) / (last - first)
-        else:
-            rate = None
+        rate = pace.see(time.time(), done)
         with self.lock:
             self.progress = {"done": done, "total": reported.get("total"), "rate": rate,
-                             "changed_at": observations[-1][0]}
+                             "changed_at": pace.changed_at}
 
     def work(self, command, payload):
         """Install or start; whatever breaks it unforeseen ends it in a phase the controller acts on."""

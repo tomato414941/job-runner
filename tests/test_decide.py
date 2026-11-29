@@ -189,9 +189,10 @@ class DecideTests(unittest.TestCase):
 
     # Slow machines
 
-    def slow(self, done=0, total=1_000_000, seconds=POLICY.warmup, slow_since=NOW - POLICY.slow):
-        answer = report("working", "first", rate=30.0, done=done, total=total, seconds=seconds)
-        return self.decide({"m1": seen(answer)}, working(slow_since=slow_since))
+    def slow(self, done=0, total=1_000_000, seconds=POLICY.warmup, rate=30.0, step="first", slow=POLICY.slow - 60,
+             slow_seen=NOW - 60):
+        answer = report("working", step, rate=rate, done=done, total=total, seconds=seconds)
+        return self.decide({"m1": seen(answer)}, working(slow=slow, slow_seen=slow_seen))
 
     def test_hands_over_a_machine_well_below_its_step_rate_when_a_new_one_saves_time(self):
         actions, memory = self.slow()
@@ -202,15 +203,30 @@ class DecideTests(unittest.TestCase):
         actions, _ = self.slow(done=999_990)
         self.assertEqual(actions, [])
 
-    def test_bears_with_a_slow_start_during_the_warmup(self):
+    def test_notes_when_a_machine_first_goes_slow(self):
+        actions, memory = self.slow(slow=0.0, slow_seen=None)
+        self.assertEqual(actions, [])
+        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (0.0, NOW))
+
+    def test_keeps_the_time_a_machine_was_seen_slow_through_a_steps_warmup(self):
         actions, memory = self.slow(seconds=POLICY.warmup - 1)
         self.assertEqual(actions, [])
-        self.assertIsNone(memory.machines["m1"].slow_since)
+        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, None))
 
-    def test_notes_when_a_machine_first_goes_slow(self):
-        actions, memory = self.slow(slow_since=None)
+    def test_keeps_the_time_a_machine_was_seen_slow_through_a_step_without_a_rate(self):
+        actions, memory = self.slow(step="second")
         self.assertEqual(actions, [])
-        self.assertEqual(memory.machines["m1"].slow_since, NOW)
+        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, None))
+
+    def test_adds_up_the_time_a_machine_is_seen_slow_without_the_time_it_could_not_be_judged(self):
+        actions, memory = self.slow(slow_seen=None)
+        self.assertEqual(actions, [])
+        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, NOW))
+
+    def test_starts_the_time_over_once_a_machine_is_seen_at_its_step_rate(self):
+        actions, memory = self.slow(rate=90.0)
+        self.assertEqual(actions, [])
+        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (0.0, None))
 
     def test_releases_a_machine_handing_over_once_its_job_stopped_and_its_files_are_kept(self):
         memory = working(state="handing", reason="slow", reject=True)
@@ -429,6 +445,11 @@ class DecideTests(unittest.TestCase):
         memory.suspects["m0"] = "its install failed: no GPU"
         memory.stopping = "asked to stop"
         self.assertEqual(Memory.read(memory.write()), memory)
+
+    def test_takes_up_a_memory_another_version_wrote_with_what_this_one_knows_of_it(self):
+        written = {**working().write(), "renting": True}
+        written["machines"]["m1"]["slow_since"] = NOW - 60
+        self.assertEqual(Memory.read(written), working())
 
 
 if __name__ == "__main__":

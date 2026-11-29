@@ -44,7 +44,7 @@ lists none.
 """
 
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from itertools import dropwhile
 
 # What the controller does.
@@ -170,7 +170,9 @@ class Machine:
     cost: float = 0.0
     restarts: int = 0
     unreachable_since: float | None = None
-    slow_since: float | None = None
+    # How long it has been seen below its steps' rates, from step to step, and when it last was.
+    slow: float = 0.0
+    slow_seen: float | None = None
     # Why it is handed over, and whether that is its fault.
     reason: str | None = None
     reject: bool = False
@@ -195,6 +197,12 @@ class Upload:
 
 
 KINDS = {"machines": Machine, "leaving": Leaving, "uploads": Upload}
+
+
+def known(kind, value):
+    """A kind made from what was written of it, leaving out what it holds no more."""
+    names = {item.name for item in fields(kind)}
+    return kind(**{name: item for name, item in value.items() if name in names})
 
 
 @dataclass
@@ -226,10 +234,11 @@ class Memory:
 
     @classmethod
     def read(cls, value):
+        """The memory as written, by this version of the controller or by another that carried the run before it."""
         if not value:
             return cls()
-        return cls(**{**value, **{name: {key: kind(**item) for key, item in value[name].items()}
-                                  for name, kind in KINDS.items()}})
+        return known(cls, {**value, **{name: {key: known(kind, item) for key, item in value.get(name, {}).items()}
+                                       for name, kind in KINDS.items()}})
 
     def spending(self):
         return self.spent + sum(item.cost for item in (*self.machines.values(), *self.leaving.values()))
@@ -484,16 +493,24 @@ class Decision:
             self.release(ident, machine.reason, machine.reject)
 
     def watch_rate(self, ident, machine, report):
-        """Hand a machine over when its step goes well below its expected rate, if a new one saves time."""
+        """Hand a machine over when it goes well below its steps' expected rates for long, if a new one saves time.
+
+        The time it is seen slow adds up from step to step and starts over once it is seen at a step's rate. A step
+        without a rate, its warmup and a rate not yet known tell nothing of the machine: that time does not count.
+        """
         step = self.spec.step(report.get("step"))
         progress = report.get("progress") or {}
         rate = progress.get("rate")
-        if (not step or not step.rate or rate is None or (report.get("seconds") or 0) < self.policy.warmup
-                or rate >= self.policy.slow_ratio * step.rate):
-            machine.slow_since = None
+        if not step or not step.rate or rate is None or (report.get("seconds") or 0) < self.policy.warmup:
+            machine.slow_seen = None
             return
-        machine.slow_since = machine.slow_since or self.now
-        if self.now - machine.slow_since < self.policy.slow:
+        if rate >= self.policy.slow_ratio * step.rate:
+            machine.slow, machine.slow_seen = 0.0, None
+            return
+        if machine.slow_seen is not None:
+            machine.slow += self.now - machine.slow_seen
+        machine.slow_seen = self.now
+        if machine.slow < self.policy.slow:
             return
         if self.seconds_left(step, progress) * (step.rate / max(rate, 1e-9) - 1) <= self.policy.replace:
             return
