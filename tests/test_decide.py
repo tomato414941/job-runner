@@ -9,7 +9,7 @@ from job_runner.record import Record
 from job_runner.spec import Spec
 
 NOW = 100_000.0
-SPEC = Spec.read({
+SPEC_VALUE = {
     "name": "run", "provider": {}, "store": {"prefix": "runs/run"}, "code": {"path": "code.tar.gz"},
     "files": [{"path": "data/corpus.bin", "key": "data/corpus.bin", "sha256": "d", "bytes": 1}],
     "steps": [
@@ -18,7 +18,8 @@ SPEC = Spec.read({
         {"name": "second", "command": ["evaluate"], "inputs": ["out/first/last.pt"], "outputs": ["out/score.json"]},
     ],
     "policy": {"budget": 10.0},
-})
+}
+SPEC = Spec.read(SPEC_VALUE)
 POLICY = SPEC.policy
 FAR = NOW + POLICY.lease
 
@@ -189,44 +190,59 @@ class DecideTests(unittest.TestCase):
 
     # Slow machines
 
-    def slow(self, done=0, total=1_000_000, seconds=POLICY.warmup, rate=30.0, step="first", slow=POLICY.slow - 60,
-             slow_seen=NOW - 60):
-        answer = report("working", step, rate=rate, done=done, total=total, seconds=seconds)
-        return self.decide({"m1": seen(answer)}, working(slow=slow, slow_seen=slow_seen))
+    def looks(self, readings, spec=SPEC, done=0, reported=True):
+        """What decide does at each look at m1 at work: given when, on which step, at what rate and how long into
+        the step for each look; with reported false, the step has reported no progress at all."""
+        memory, looks = working(), []
+        for at, step, rate, seconds in readings:
+            progress = {"done": done, "total": 1_000_000, "rate": rate} if reported else None
+            answer = {**report("working", step, seconds=seconds), "progress": progress}
+            actions, memory = decide(spec, Record(), memory, {"m1": seen(answer)}, [], at)
+            looks.append(actions)
+        return looks
 
-    def test_hands_over_a_machine_well_below_its_step_rate_when_a_new_one_saves_time(self):
-        actions, memory = self.slow()
-        self.assertEqual(actions, [Stop("m1")])
-        self.assertEqual((memory.machines["m1"].state, memory.machines["m1"].reject), ("handing", True))
+    def test_hands_over_a_machine_below_its_step_rate_for_long_when_a_new_one_saves_time(self):
+        warm, slow = POLICY.warmup, POLICY.slow
+        self.assertEqual(self.looks([(NOW, "first", 30.0, warm), (NOW + slow - 1, "first", 30.0, warm + slow - 1)]),
+                         [[], []])
+        self.assertEqual(self.looks([(NOW, "first", 30.0, warm), (NOW + slow, "first", 30.0, warm + slow)]),
+                         [[], [Stop("m1")]])
 
     def test_bears_with_a_slow_machine_near_the_end_of_the_steps(self):
-        actions, _ = self.slow(done=999_990)
-        self.assertEqual(actions, [])
+        warm, slow = POLICY.warmup, POLICY.slow
+        looks = self.looks([(NOW, "first", 30.0, warm), (NOW + slow, "first", 30.0, warm + slow)], done=999_990)
+        self.assertEqual(looks, [[], []])
 
-    def test_notes_when_a_machine_first_goes_slow(self):
-        actions, memory = self.slow(slow=0.0, slow_seen=None)
-        self.assertEqual(actions, [])
-        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (0.0, NOW))
+    def test_adds_up_the_slow_time_from_step_to_step_without_the_time_it_could_not_judge(self):
+        spec = Spec.read({**SPEC_VALUE, "steps": [
+            {"name": "first", "command": ["train"], "outputs": ["out/a"], "rate": 100.0, "units": 1_000_000},
+            {"name": "second", "command": ["prepare"], "inputs": ["out/a"], "outputs": ["out/b"]},
+            {"name": "third", "command": ["train"], "inputs": ["out/b"], "outputs": ["out/c"], "rate": 100.0,
+             "units": 1_000_000}]})
+        warm, half = POLICY.warmup, POLICY.slow / 2
+        # Half the time slow on first; a step without a rate; third's warmup; then slow on third.
+        readings = [(NOW, "first", 30.0, warm), (NOW + half, "first", 30.0, warm + half),
+                    (NOW + half + 60, "second", 30.0, 60), (NOW + 2 * half, "third", 30.0, 60),
+                    (NOW + 2 * half + warm, "third", 30.0, warm)]
+        third = NOW + 2 * half + warm
+        self.assertEqual(self.looks([*readings, (third + half - 1, "third", 30.0, warm + half - 1)], spec),
+                         [[]] * 6)
+        self.assertEqual(self.looks([*readings, (third + half, "third", 30.0, warm + half)], spec),
+                         [[]] * 5 + [[Stop("m1")]])
 
-    def test_keeps_the_time_a_machine_was_seen_slow_through_a_steps_warmup(self):
-        actions, memory = self.slow(seconds=POLICY.warmup - 1)
-        self.assertEqual(actions, [])
-        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, None))
+    def test_counts_the_slow_time_again_from_nothing_once_a_machine_is_seen_at_its_step_rate(self):
+        warm, slow = POLICY.warmup, POLICY.slow
+        readings = [(NOW, "first", 30.0, warm), (NOW + 600, "first", 90.0, warm + 600),
+                    (NOW + 660, "first", 30.0, warm + 660)]
+        self.assertEqual(self.looks([*readings, (NOW + 660 + slow - 1, "first", 30.0, warm + 660 + slow - 1)]),
+                         [[]] * 4)
+        self.assertEqual(self.looks([*readings, (NOW + 660 + slow, "first", 30.0, warm + 660 + slow)]),
+                         [[]] * 3 + [[Stop("m1")]])
 
-    def test_keeps_the_time_a_machine_was_seen_slow_through_a_step_without_a_rate(self):
-        actions, memory = self.slow(step="second")
-        self.assertEqual(actions, [])
-        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, None))
-
-    def test_adds_up_the_time_a_machine_is_seen_slow_without_the_time_it_could_not_be_judged(self):
-        actions, memory = self.slow(slow_seen=None)
-        self.assertEqual(actions, [])
-        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (POLICY.slow - 60, NOW))
-
-    def test_starts_the_time_over_once_a_machine_is_seen_at_its_step_rate(self):
-        actions, memory = self.slow(rate=90.0)
-        self.assertEqual(actions, [])
-        self.assertEqual((memory.machines["m1"].slow, memory.machines["m1"].slow_seen), (0.0, None))
+    def test_does_not_judge_a_step_whose_progress_has_not_yet_given_a_rate(self):
+        warm, slow = POLICY.warmup, POLICY.slow
+        self.assertEqual(self.looks([(NOW, "first", None, warm), (NOW + slow, "first", None, warm + slow)]),
+                         [[], []])
 
     def test_releases_a_machine_handing_over_once_its_job_stopped_and_its_files_are_kept(self):
         memory = working(state="handing", reason="slow", reject=True)
