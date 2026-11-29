@@ -496,11 +496,13 @@ class Decision:
         """Hand a machine over when it goes well below its steps' expected rates for long, if a new one saves time.
 
         The time it is seen slow adds up from step to step and starts over once it is seen at a step's rate. A step
-        without a rate, its warmup and a rate not yet known tell nothing of the machine: that time does not count.
+        without a rate, its warmup and a rate not yet known tell nothing of the machine: that time does not count. A
+        step that has reported no progress at all by the end of its warmup goes at nothing.
         """
         step = self.spec.step(report.get("step"))
-        progress = report.get("progress") or {}
-        rate = progress.get("rate")
+        progress = report.get("progress")
+        rate = 0.0 if progress is None else progress.get("rate")
+        progress = progress or {}
         if not step or not step.rate or rate is None or (report.get("seconds") or 0) < self.policy.warmup:
             machine.slow_seen = None
             return

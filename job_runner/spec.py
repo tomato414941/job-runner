@@ -43,7 +43,8 @@ class Policy:
     install: float = 15 * 60.0
     # A machine goes slow below slow_ratio of its steps' rates for `slow`, added up from step to step until it is
     # seen at a step's rate, and is replaced when that saves more than `replace`. A step's rate is reckoned from its
-    # first move, which leaves the job its own start, as compiling, and judged from `warmup` after the step started.
+    # first move, which leaves the job its own start, as compiling, and judged from `warmup` after the step started;
+    # a step that has reported no progress by then goes at nothing.
     slow_ratio: float = 0.85
     slow: float = 30 * 60.0
     warmup: float = 10 * 60.0
