@@ -34,6 +34,8 @@ API = "https://rest.runpod.io/v1"
 NO_ROOM = ("available", "capacity", "instances")
 # A new pod answers ssh within minutes; one that has not by then goes back.
 START_SECONDS = 900
+# The deadline of a pod of a run's name found with none kept: an hour from when it was found.
+UNKEPT_SECONDS = 3600
 SSH_FAILED = 255
 
 
@@ -124,9 +126,14 @@ class RunPodProvider:
             pods = self.request("GET", f"/pods?name={urllib.parse.quote(label)}")
         except (urllib.error.URLError, OSError, ValueError):
             return None
+        pods = [pod for pod in pods if pod.get("desiredStatus") != "TERMINATED"]
         kept = self.kept()
-        return [{"id": pod["id"], "cost": self.cost(pod), "deadline": kept.get(pod["id"], {}).get("deadline")}
-                for pod in pods if pod.get("desiredStatus") != "TERMINATED"]
+        if unkept := [pod["id"] for pod in pods if pod["id"] not in kept]:
+            # A pod of the run's name whose deadline was never kept, as when the answer to its creation was lost:
+            # it gets one, which the controller moves on while it carries the run and the watcher holds it to.
+            kept.update({ident: {"label": label, "deadline": int(time.time() + UNKEPT_SECONDS)} for ident in unkept})
+            self.keep(kept)
+        return [{"id": pod["id"], "cost": self.cost(pod), "deadline": kept[pod["id"]]["deadline"]} for pod in pods]
 
     def run(self, ident, command, data, timeout):
         try:
