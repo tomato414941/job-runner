@@ -239,6 +239,11 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(self.looks([*readings, (NOW + 660 + slow, "first", 30.0, warm + 660 + slow)]),
                          [[]] * 3 + [[Stop("m1")]])
 
+    def test_takes_a_step_with_a_rate_that_reported_no_progress_by_its_warmup_for_one_going_at_nothing(self):
+        warm, slow = POLICY.warmup, POLICY.slow
+        looks = self.looks([(NOW, "first", None, warm), (NOW + slow, "first", None, warm + slow)], reported=False)
+        self.assertEqual(looks, [[], [Stop("m1")]])
+
     def test_does_not_judge_a_step_whose_progress_has_not_yet_given_a_rate(self):
         warm, slow = POLICY.warmup, POLICY.slow
         self.assertEqual(self.looks([(NOW, "first", None, warm), (NOW + slow, "first", None, warm + slow)]),
