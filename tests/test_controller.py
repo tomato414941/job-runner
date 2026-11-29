@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 from job_runner.controller import Controller, etag
 from job_runner.decide import Install, Keep, KeepFailed, Reject, RentFailed, Send, Start
@@ -61,6 +62,20 @@ class ControllerTests(unittest.TestCase):
 
     def events(self):
         return [json.loads(line) for line in (self.root / "events.jsonl").read_text().splitlines()]
+
+    @staticmethod
+    def checkpoint(id_, data):
+        """A checkpoint of the first step in the machine's outbox, sent whole with these bytes."""
+        return {"id": id_, "kind": "checkpoint", "step": "first", "path": "out/step.pt",
+                "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "state": "sent", "upload": None,
+                "etags": [[0, hashlib.md5(data).hexdigest()]], "at": 1.0}
+
+    def send_whole(self, entry, data):
+        """Authorize the entry's upload, and put its bytes where the URL given says, as the machine does."""
+        self.controller.reports["m1"] = {"outbox": [entry]}
+        self.controller.send(Send("m1", (entry["id"],)))
+        [upload] = json.loads(self.provider.ran[-1][2])["uploads"]
+        urlopen(Request(upload["url"], data=data, method="PUT"), timeout=10).close()
 
     def test_puts_the_code_in_the_store_and_refuses_to_start_while_a_file_the_steps_read_is_missing(self):
         with self.assertRaisesRegex(SystemExit, "data/a.bin"):
@@ -190,6 +205,16 @@ class ControllerTests(unittest.TestCase):
 
         self.assertEqual(self.controller.facts, [KeepFailed("m1", "o1")])
         self.assertEqual(self.controller.record.finished(self.controller.spec), [])
+
+    def test_leaves_the_checkpoint_the_record_names_as_it_was_while_a_newer_one_is_sent_but_not_kept(self):
+        older, newer = self.checkpoint("c1", b"one!"), self.checkpoint("c2", b"two!")
+        self.send_whole(older, b"one!")
+        self.controller.keep(Keep("m1", ("c1",)))
+        # The machine sends the newer one and is lost before the controller keeps it.
+        self.send_whole(newer, b"two!")
+
+        named = self.controller.record.checkpoints["out/step.pt"]
+        self.assertEqual(hashlib.sha256(self.store.read(named["key"])).hexdigest(), older["sha256"])
 
 
 if __name__ == "__main__":
