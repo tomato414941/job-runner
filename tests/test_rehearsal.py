@@ -125,6 +125,11 @@ class RehearsalTests(unittest.TestCase):
             if path.is_file() and not path.is_symlink() and path.suffix in (".json", ".jsonl", ".log", ""):
                 self.assertNotIn(SIGNATURE.encode(), path.read_bytes(), path)
 
+    def assert_checkpoint_kept(self, path):
+        """The store holds the checkpoint of the path that the record names, with the bytes it names."""
+        named = json.loads(self.store.objects[f"{PREFIX}/record.json"])["checkpoints"][path]
+        self.assertEqual(hashlib.sha256(self.store.objects[named["key"]]).hexdigest(), named["sha256"])
+
     def test_rents_a_machine_runs_every_step_keeps_their_files_and_returns_the_machine(self):
         began = time.monotonic()
         outcome = self.carry(self.controller())
@@ -179,7 +184,7 @@ class RehearsalTests(unittest.TestCase):
         runs = [json.loads(line) for line in self.job_log("m1", "first").read_text().splitlines() if line.startswith("{")]
         self.assertEqual([run["resumed_from"] for run in runs], [0, 20])
         self.assertIn(f"{PREFIX}/logs/first.log", self.store.objects)
-        self.assertIn(f"{PREFIX}/checkpoints/first/out/first/last.pt", self.store.objects)
+        self.assert_checkpoint_kept("out/first/last.pt")
         self.assertEqual(self.events()[-1]["outcome"], "failed")
         self.assertEqual(self.provider.machines("rehearsal"), [])
         self.assert_no_url_written()
@@ -227,7 +232,7 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual((outcome, controller.memory.detail), ("stopped", "the spec is wrong"))
         self.assertEqual((self.provider.rented, self.provider.rejected), (["m1"], []))
         # The job saved its checkpoint when told to stop, and the store keeps it for a run that carries on.
-        self.assertIn(f"{PREFIX}/checkpoints/first/out/first/last.pt", self.store.objects)
+        self.assert_checkpoint_kept("out/first/last.pt")
         self.assertIn(f"{PREFIX}/logs/first.log", self.store.objects)
         self.assertEqual(self.provider.machines("rehearsal"), [])
 

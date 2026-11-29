@@ -48,10 +48,12 @@ class RecordTests(unittest.TestCase):
         self.assertEqual([(item["path"], item["key"]) for item in record.fetch(SPEC)],
                          [("data/b.bin", "data/b.bin"), ("out/first/a.pt", "runs/run/outputs/out/first/a.pt")])
 
-    def test_puts_outputs_checkpoints_and_logs_each_under_its_own_key(self):
+    def test_puts_outputs_logs_and_each_version_of_a_checkpoint_under_its_own_key(self):
         self.assertEqual(Record.key(entry("output", "first", "out/first/a.pt")), "outputs/out/first/a.pt")
-        self.assertEqual(Record.key(entry("checkpoint", "first", "out/first/a.pt")),
-                         "checkpoints/first/out/first/a.pt")
+        older = {**entry("checkpoint", "first", "out/first/a.pt"), "sha256": "0123456789abcdef" + "0" * 48}
+        newer = {**older, "sha256": "fedcba9876543210" + "0" * 48}
+        self.assertEqual(Record.key(older), "checkpoints/first/0123456789abcdef/out/first/a.pt")
+        self.assertEqual(Record.key(newer), "checkpoints/first/fedcba9876543210/out/first/a.pt")
         self.assertEqual(Record.key(entry("log", "first", ".job-runner/logs/first.log")), "logs/first.log")
 
     def test_reads_back_what_it_wrote(self):

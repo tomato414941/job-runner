@@ -252,7 +252,7 @@ class Controller:
             self.event("sending", machine=action.machine, files=len(uploads))
 
     def keep(self, action):
-        kept = []
+        kept, named = [], {item["key"] for item in self.record.checkpoints.values()}
         for id_ in action.ids:
             entry = self.entry(action.machine, id_)
             key = self.key(Record.key(entry))
@@ -276,6 +276,13 @@ class Controller:
             self.store.write(self.key("record.json"), written)
             # A copy beside the memory, for `job-runner status`; the store's is the truth.
             (self.directory / "record.json").write_bytes(written)
+            # A checkpoint the record no longer names, as a newer one took its place, is fetched no more.
+            for key in named - {item["key"] for item in self.record.checkpoints.values()}:
+                try:
+                    self.store.delete(key)
+                except OSError:
+                    # Left in the store, unnamed; the run goes on from the record.
+                    pass
             for entry in kept:
                 # The seconds the machine took to send the file, which the ticks between its events do not tell.
                 self.event("kept", machine=action.machine, kind=entry["kind"], step=entry["step"],

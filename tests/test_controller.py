@@ -216,6 +216,33 @@ class ControllerTests(unittest.TestCase):
         named = self.controller.record.checkpoints["out/step.pt"]
         self.assertEqual(hashlib.sha256(self.store.read(named["key"])).hexdigest(), older["sha256"])
 
+    def test_removes_a_checkpoint_from_the_store_once_it_keeps_a_newer_one_of_its_path(self):
+        older, newer = self.checkpoint("c1", b"one!"), self.checkpoint("c2", b"two!")
+        self.send_whole(older, b"one!")
+        self.controller.keep(Keep("m1", ("c1",)))
+        superseded = self.controller.record.checkpoints["out/step.pt"]["key"]
+        self.send_whole(newer, b"two!")
+        self.controller.keep(Keep("m1", ("c2",)))
+
+        self.assertIsNone(self.store.read(superseded))
+        self.assertEqual(self.store.read(self.controller.record.checkpoints["out/step.pt"]["key"]), b"two!")
+
+    def test_keeps_a_newer_checkpoint_and_goes_on_when_the_store_does_not_remove_the_one_it_replaces(self):
+        def refuse(key):
+            raise OSError("the store did not answer")
+
+        older, newer = self.checkpoint("c1", b"one!"), self.checkpoint("c2", b"two!")
+        self.send_whole(older, b"one!")
+        self.controller.keep(Keep("m1", ("c1",)))
+        self.store.delete = refuse
+        self.send_whole(newer, b"two!")
+        self.controller.keep(Keep("m1", ("c2",)))
+
+        record = json.loads(self.store.read(f"{PREFIX}/record.json"))
+        self.assertEqual(record["checkpoints"]["out/step.pt"]["sha256"], newer["sha256"])
+        # The machine is told it may forget the newer one, which the store keeps.
+        self.assertEqual(json.loads(self.provider.ran[-1][2]), {"ids": ["c2"]})
+
 
 if __name__ == "__main__":
     unittest.main()

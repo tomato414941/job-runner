@@ -149,6 +149,11 @@ class LocalStore:
     def upload(self, key, path):
         self.write(key, Path(path).read_bytes())
 
+    def delete(self, key):
+        with self.lock:
+            self.objects.pop(key, None)
+            self.etags.pop(key, None)
+
 
 class LocalProvider:
     """Machines that are directories here. An offer is {"price", "speed", "count", "broken", "held"}: dollars an hour, a

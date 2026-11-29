@@ -6,7 +6,10 @@ finished; a new machine fetches what the steps left to do read, and the next
 step's newest checkpoints.
 
 Each file is under the run's prefix: an output at outputs/PATH, a checkpoint at
-checkpoints/STEP/PATH, a log at logs/STEP.log.
+checkpoints/STEP/SHA16/PATH, SHA16 the first 16 hex digits of its sha256, a log
+at logs/STEP.log. Each version of a checkpoint has a key of its own, so that one
+sent but not yet kept leaves the one the record names as it was; once the
+record names the newer, the older goes from the store.
 """
 
 from dataclasses import dataclass, field, replace
@@ -35,7 +38,7 @@ class Record:
         if entry["kind"] == "output":
             return f"outputs/{entry['path']}"
         if entry["kind"] == "checkpoint":
-            return f"checkpoints/{entry['step']}/{entry['path']}"
+            return f"checkpoints/{entry['step']}/{entry['sha256'][:16]}/{entry['path']}"
         return f"logs/{entry['step']}.log"
 
     def kept(self, entry, key, at):
