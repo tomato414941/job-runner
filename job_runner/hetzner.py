@@ -67,8 +67,13 @@ class HetznerProvider:
         return json.loads(text) if text else {}
 
     def servers(self, selector):
-        query = urllib.parse.urlencode({"label_selector": selector, "per_page": 50})
-        return self.request("GET", f"/servers?{query}")["servers"]
+        servers, page = [], 1
+        while page:
+            query = urllib.parse.urlencode({"label_selector": selector, "per_page": 50, "page": page})
+            answer = self.request("GET", f"/servers?{query}")
+            servers += answer["servers"]
+            page = answer.get("meta", {}).get("pagination", {}).get("next_page")
+        return servers
 
     def answers(self, address):
         """Whether the server takes connections to ssh's port."""
@@ -229,8 +234,16 @@ class HetznerProvider:
         now = time.time()
         for server in self.servers(LABEL):
             if int(server["labels"].get(DEADLINE, "0")) < now:
-                print(json.dumps({"deleted": server["id"], "label": server["labels"].get(LABEL),
-                                  "dollars": self.release(str(server["id"]))}), flush=True)
+                try:
+                    dollars = self.release(str(server["id"]))
+                except OSError as error:
+                    # One server that will not go leaves the others to go; its kind and code alone, as its
+                    # message can name an address.
+                    print("server", server["id"], "could not be deleted:", type(error).__name__,
+                          getattr(error, "code", ""), file=sys.stderr, flush=True)
+                    continue
+                print(json.dumps({"deleted": server["id"], "label": server["labels"].get(LABEL), "dollars": dollars}),
+                      flush=True)
 
 
 def main(argv):

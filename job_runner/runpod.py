@@ -180,8 +180,15 @@ class RunPodProvider:
         now = time.time()
         for ident, kept in list(self.kept().items()):
             if kept["deadline"] < now:
-                print(json.dumps({"deleted": ident, "label": kept["label"], "dollars": self.release(ident)}),
-                      flush=True)
+                try:
+                    dollars = self.release(ident)
+                except OSError as error:
+                    # One pod that will not go leaves the others to go; its kind and code alone, as its message
+                    # can name an address.
+                    print("pod", ident, "could not be deleted:", type(error).__name__, getattr(error, "code", ""),
+                          file=sys.stderr, flush=True)
+                    continue
+                print(json.dumps({"deleted": ident, "label": kept["label"], "dollars": dollars}), flush=True)
 
 
 def main(argv):
