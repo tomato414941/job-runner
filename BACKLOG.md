@@ -1,4 +1,3 @@
-- [waiting] main の未 push のコミット（検査の run を置き場に残さない、backlog、遅い機械の判定）を GitHub に push する: push してよいですか？
 - [waiting] Hetzner の上限に当たったときに待つ動きを、本物の run で確かめる: Hetzner のサーバーを数分借りるので数セントかかります。流してよいですか？
 - [todo] Hetzner の機種を、vCPU とメモリと値段の上限から選べるようにする
 - [todo] RunPod でも job-runner offers で借りられる機械の一覧を出せるようにする
