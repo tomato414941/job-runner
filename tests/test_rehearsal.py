@@ -19,10 +19,13 @@ from job_runner.local import SIGNATURE, LocalProvider, LocalStore
 HERE = Path(__file__).resolve().parent
 PREFIX = "runs/rehearsal"
 POLICY = {
-    "tick": 0.05, "lease": 60.0, "renew": 30.0, "url": 2.0, "unreachable": 0.6, "install": 30.0, "slow": 0.3,
+    "tick": 0.05, "lease": 60.0, "renew": 30.0, "url": 2.0, "unreachable": 0.6, "install": 30.0, "slow": 600.0,
     "warmup": 0.2, "replace": 0.05, "rate_window": 0.4, "sync": 0.3, "send": 10.0, "handover": 5.0,
     "part_bytes": 32 * 1024,
 }
+# Rates measured over a fraction of a second waver with the machine running the test, so only the test of a slow
+# machine judges machines slow, and only those well below their rate.
+JUDGING = {"slow": 0.3, "slow_ratio": 0.5}
 
 
 def train(name, steps, *extra, inputs=()):
@@ -96,11 +99,9 @@ class RehearsalTests(unittest.TestCase):
     def hold_the_first_machine(self):
         """Rent first a machine whose job holds still once it has kept its first checkpoint, at step 10, so that what a
         test does to it after that checkpoint is kept happens while the step runs, however slow this machine is; the
-        machine rented next carries the run to its end. A job held still is no slow machine, which the run would hand
-        over before the test acts, so the run bears with it."""
+        machine rented next carries the run to its end."""
         self.offers[:] = [{"price": 0.4, "speed": 1.0, "count": 1, "held": True},
                           {"price": 0.5, "speed": 1.0, "count": 1}]
-        self.spec["policy"].update(slow=600.0)
 
     def job_log(self, machine, step):
         return self.root / "machines" / machine / ".job-runner/logs" / f"{step}.log"
@@ -156,6 +157,7 @@ class RehearsalTests(unittest.TestCase):
 
     def test_hands_over_from_a_slow_machine_once_its_checkpoint_is_kept(self):
         self.offers[:] = [{"price": 0.4, "speed": 0.25, "count": 1}, {"price": 0.5, "speed": 1.0, "count": 1}]
+        self.spec["policy"].update(JUDGING)
 
         outcome = self.carry(self.controller())
 
