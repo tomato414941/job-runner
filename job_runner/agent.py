@@ -336,7 +336,8 @@ class Daemon:
             with self.lock:
                 for upload in payload["uploads"]:
                     entry = self.outbox.get(upload["id"])
-                    if entry and entry["state"] in ("ready", "failed", "sending"):
+                    # A sent file goes again when the store did not keep it.
+                    if entry:
                         entry.update(state="sending", error=None)
                         self.uploads.put(upload)
             self.save()
