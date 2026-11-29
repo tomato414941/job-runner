@@ -1,3 +1,15 @@
 - [todo] Hetzner の機種を、vCPU とメモリと値段の上限から選べるようにする
 - [todo] RunPod でも job-runner offers で借りられる機械の一覧を出せるようにする
 - [todo] skills/job-runner/SKILL.md の description を、借り先（Vast.ai / RunPod / Hetzner Cloud）と用途がすぐ分かる短い表現に整える
+- [todo] 機械が一覧から一度消えただけでその機械を忘れ、同じ周で別の機械を借りるのを、消えていた時間で判断するようにする
+- [todo] controller が周の途中で終わると、その周の事実（Vast の確認に使った費用など）が失われ、予算が少なく数えられるのを直す
+- [todo] 同じ周で返す機械に、期限の延長も送っているのをやめる
+- [todo] stop ファイルが JSON として読めないと controller が止まるのを、止める依頼として受けるようにする
+- [todo] job-runner check で、見張りが動いているかと、借り先の設定（Hetzner の image など）を確かめる
+- [todo] RunPod の「空きなし」をエラー文の単語で判断しているのを、確かな印で判断する
+- [todo] 後の手順が読む出力も、送り終えてから記録されるまでの間に上書きされうるので、チェックポイントと同じ直し方が要るか調べる
+- [todo] job-runner wait が、controller が止まっていても待ち続けるのを直す
+- [todo] 終わった run のフォルダで run を動かすと、何もせず成功で終わるのを、そう知らせるようにする
+- [todo] controller のテストのうち、内部の facts を確かめているものを、外から見える振る舞いで確かめる形に直す
+- [todo] リハーサルの停止のテストで、止めた手順の続きから新しい run が始まることを確かめる
+- [todo] 動きを確かめる手順書（.agents/skills/verify-job-runner/SKILL.md）を作る
