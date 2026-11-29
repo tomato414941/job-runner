@@ -30,17 +30,20 @@ public half it gives each machine it rents. It exits 75 when the store's key
 would expire before a URL it gives, so it runs best as a service that starts
 it again with new keys:
   systemd-run --user --unit job-runner-NAME -p Restart=on-failure -p RestartSec=60 -- KEYS job-runner run DIRECTORY
-where KEYS is the command that gives it its keys. check needs the same keys and
+where KEYS is the command that gives it its keys. One controller on a workstation carries the runs of a name at a
+time, as they share the machines labelled with it; run refuses while another does. check needs the same keys and
 changes nothing; offers needs the provider's key alone; status and wait read the directory alone. stop writes the
 request, which the controller carrying the run takes up at its next look; a new
 run with the same spec carries on from what the store keeps.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 from .controller import STOP, Controller
@@ -112,10 +115,30 @@ def offers(args):
     return 0 if found else 1
 
 
+def held(name):
+    """The lock of the runs named name on this workstation, now held, or None while another process holds it."""
+    path = Path.home() / ".local/state/job-runner/runs" / f"{urllib.parse.quote(name, safe='')}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
+
+
 def run(args):
-    if not controller(args.directory).run():
-        print("the store's key runs out; start the run again with a new one", file=sys.stderr)
-        return AGAIN
+    # The runs of one name share the machines labelled with it: one controller here carries them at a time.
+    name = Spec.load(args.directory / "spec.json").name
+    lock = held(name)
+    if lock is None:
+        print(f"another controller on this workstation carries a run named {name}", file=sys.stderr)
+        return 1
+    with lock:
+        if not controller(args.directory).run():
+            print("the store's key runs out; start the run again with a new one", file=sys.stderr)
+            return AGAIN
     return 0
 
 
