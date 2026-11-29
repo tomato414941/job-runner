@@ -60,6 +60,8 @@ def handler(cloud):
             if self.command == "GET":
                 return self.answer(200, cloud["pods"][ident])
             if self.command == "DELETE":
+                if ident in cloud.get("protected", ()):
+                    return self.answer(500, {"error": "the pod could not be deleted"})
                 del cloud["pods"][ident]
                 return self.answer(204)
 
@@ -177,6 +179,20 @@ class RunPodProviderTests(unittest.TestCase):
         self.assertEqual(list(self.cloud["pods"]), ["pod2"])
         self.assertEqual(json.loads(printed.getvalue())["deleted"], "pod1")
         self.assertEqual(list(self.provider.kept()), ["pod2"])
+
+    def test_sweep_goes_on_past_a_pod_it_cannot_delete(self):
+        self.rent()
+        self.rent()
+        pods = self.provider.kept()
+        for kept in pods.values():
+            kept["deadline"] = int(time.time()) - 60
+        self.provider.keep(pods)
+        self.cloud["protected"] = {"pod1"}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+            self.provider.sweep()
+        self.assertEqual(list(self.cloud["pods"]), ["pod1"])
+        self.assertEqual([json.loads(line)["deleted"] for line in printed.getvalue().splitlines()], ["pod2"])
 
     def test_runs_a_command_as_root_at_the_pods_ssh_port_and_takes_ssh_failure_for_no_answer(self):
         ident, _ = self.rent()

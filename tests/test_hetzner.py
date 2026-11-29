@@ -37,6 +37,8 @@ class Cloud:
                       "forbidden": {"hel1": ("0.0100", True)}}
         # Where a type it lists has no room after all; how many servers the project may hold; how many types a page.
         self.full, self.limit, self.page = set(), None, 50
+        # Servers it refuses to delete, as with delete protection on; how many servers a page of a listing holds.
+        self.protected, self.listed = set(), 50
 
     def type_page(self, number):
         names = list(self.types)
@@ -113,11 +115,14 @@ def handler(cloud):
                     return self.answer(409, {"error": {"code": "uniqueness_error"}})
                 return self.answer(201, {"ssh_key": cloud.key(body)})
             if self.command == "GET" and ident is None:
-                selector = parse_qs(parts.query)["label_selector"][0]
-                key, _, value = selector.partition("==")
-                return self.answer(200, {"servers": [server for server in cloud.servers.values()
-                                                     if key in server["labels"]
-                                                     and (not value or server["labels"][key] == value)]})
+                query = parse_qs(parts.query)
+                key, _, value = query["label_selector"][0].partition("==")
+                servers = [server for server in cloud.servers.values()
+                           if key in server["labels"] and (not value or server["labels"][key] == value)]
+                size, number = min(int(query.get("per_page", ["25"])[0]), cloud.listed), int(query.get("page", ["1"])[0])
+                more = number * size < len(servers)
+                return self.answer(200, {"servers": servers[(number - 1) * size:number * size],
+                                         "meta": {"pagination": {"next_page": number + 1 if more else None}}})
             if ident not in cloud.servers:
                 return self.answer(404, {"error": {"code": "not_found"}})
             if self.command == "GET":
@@ -126,6 +131,8 @@ def handler(cloud):
                 cloud.servers[ident]["labels"] = body["labels"]
                 return self.answer(200, {"server": cloud.servers[ident]})
             if self.command == "DELETE":
+                if ident in cloud.protected:
+                    return self.answer(403, {"error": {"code": "protected"}})
                 del cloud.servers[ident]
                 return self.answer(200, {"action": {"status": "running"}})
 
@@ -283,6 +290,29 @@ class HetznerProviderTests(unittest.TestCase):
             self.provider.sweep()
         self.assertEqual(list(self.cloud.servers), [2])
         self.assertEqual(json.loads(printed.getvalue()), {"deleted": 1, "label": "run", "dollars": 0.05})
+
+    def test_sweep_goes_on_past_a_server_it_cannot_delete(self):
+        for _ in range(3):
+            self.rent()
+        for server in self.cloud.servers.values():
+            server["labels"][DEADLINE] = str(int(time.time()) - 60)
+        self.cloud.protected = {1}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+            self.provider.sweep()
+        self.assertEqual(list(self.cloud.servers), [1])
+        self.assertEqual([json.loads(line)["deleted"] for line in printed.getvalue().splitlines()], [2, 3])
+
+    def test_sweep_and_the_list_take_every_page_of_servers(self):
+        for _ in range(3):
+            self.rent()
+        self.cloud.listed = 1
+        self.assertEqual(len(self.provider.machines("run")), 3)
+        for server in self.cloud.servers.values():
+            server["labels"][DEADLINE] = str(int(time.time()) - 60)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.provider.sweep()
+        self.assertEqual(self.cloud.servers, {})
 
     def test_runs_a_command_as_root_over_ssh_and_takes_ssh_failure_for_no_answer(self):
         calls = self.root / "calls.jsonl"
